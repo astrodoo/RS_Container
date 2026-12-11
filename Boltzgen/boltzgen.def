@@ -1,0 +1,27 @@
+Bootstrap: docker
+From: pytorch/pytorch:2.2.1-cuda12.1-cudnn8-devel
+
+%labels
+    Author Doosoo Yoon
+    Version v0.3.0
+    Description Apptainer image for BoltzGen binder design pipeline
+
+%post
+    # Update system and install basic tools
+    apt-get update && apt-get install -y git wget
+    
+    # Install BoltzGen via pip
+    pip install boltzgen==0.3.0
+
+    # Optional: Install extra dependencies for faster Fourier transforms
+    pip install pyFFTW colorama vtk
+
+%environment
+    # Set necessary environment variables for runtime
+    export LC_ALL=C
+    export PATH=/opt/conda/bin:$PATH
+
+%runscript
+    # This allows you to run the container as an executable
+    exec boltzgen "$@"
+

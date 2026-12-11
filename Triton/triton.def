@@ -1,0 +1,105 @@
+# ---------------------------------------------------------------------------
+# TRITON (ORNL 2D flood model) - CUDA backend, built for Argon (UIowa HPC)
+#
+# Build (on a Linux machine where you have root or --fakeroot, NOT on Argon):
+#   apptainer build --build-arg KOKKOS_ARCH=AMPERE80 triton-a100.sif triton.def
+#
+# KOKKOS_ARCH must match the GPU you will run on (Kokkos allows one GPU arch
+# per build):
+#   PASCAL60 P100 | PASCAL61 1080Ti, P40 | VOLTA70 V100, TitanV
+#   TURING75 2080Ti, RTX8000 | AMPERE80 A100 | AMPERE86 A40
+#   ADA89 L40S, L4, RTX6000Ada | HOPPER90 H100
+# ---------------------------------------------------------------------------
+
+Bootstrap: docker
+From: nvidia/cuda:{{ CUDA_VERSION }}-devel-ubuntu{{ UBUNTU_VERSION }}
+Stage: build
+
+%arguments
+    CUDA_VERSION=12.4.1
+    UBUNTU_VERSION=22.04
+    KOKKOS_ARCH=AMPERE80
+    TRITON_REF=2.1.1
+
+%post
+    set -eux
+    export DEBIAN_FRONTEND=noninteractive
+    export PATH=/usr/local/cuda/bin:$PATH
+
+    apt-get update
+    apt-get install -y --no-install-recommends \
+        build-essential cmake git ca-certificates python3 \
+        openmpi-bin libopenmpi-dev \
+        libgdal-dev gdal-bin
+
+    # TRITON source (public release repo), including Kokkos submodule
+    git clone --depth 1 --branch {{ TRITON_REF }} --recursive \
+        https://github.com/triton-hydro/triton.git /opt/triton-src
+
+    # Kokkos needs nvcc_wrapper as the CUDA-capable compiler. TRITON's Linux
+    # CUDA machine file uses mpic++, so point OpenMPI's wrapper at nvcc_wrapper.
+    export OMPI_CXX=/opt/triton-src/external/kokkos/bin/nvcc_wrapper
+    export NVCC_WRAPPER_DEFAULT_COMPILER=g++
+
+    mkdir -p /opt/triton-src/build
+    cd /opt/triton-src/build
+    cmake .. -DMACHINE=Linux -DBACKEND=CUDA -DARCH={{ KOKKOS_ARCH }}
+    ./triton_build.sh
+
+    # Install only what is needed at run time
+    install -d /opt/triton/bin
+    install -m 755 triton.exe /opt/triton/bin/triton.exe
+    cp -r /opt/triton-src/input /opt/triton/input
+    cp /opt/triton-src/LICENSE /opt/triton/LICENSE
+
+
+Bootstrap: docker
+From: nvidia/cuda:{{ CUDA_VERSION }}-runtime-ubuntu{{ UBUNTU_VERSION }}
+Stage: final
+
+%arguments
+    CUDA_VERSION=12.4.1
+    UBUNTU_VERSION=22.04
+    KOKKOS_ARCH=AMPERE80
+    TRITON_REF=2.1.1
+
+%files from build
+    /opt/triton /opt/triton
+
+%post
+    set -eux
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends openmpi-bin libgdal30
+    apt-get clean
+    rm -rf /var/lib/apt/lists/*
+
+%environment
+    export PATH=/opt/triton/bin:$PATH
+    export LC_ALL=C
+
+%runscript
+    # usage: apptainer run --nv triton.sif <config.cfg>
+    # number of MPI ranks (one per GPU) from TRITON_NP, default 1
+    exec mpirun -n "${TRITON_NP:-1}" triton.exe "$@"
+
+%test
+    # runs at build time on a machine without a GPU: check linkage only
+    test -x /opt/triton/bin/triton.exe
+    ! ldd /opt/triton/bin/triton.exe | grep "not found" | grep -v "libcuda.so"
+    mpirun --version | head -1
+
+%labels
+    Software TRITON
+    Version {{ TRITON_REF }}
+    Backend CUDA
+    KokkosArch {{ KOKKOS_ARCH }}
+    Target Argon
+
+%help
+    TRITON flood model (CUDA backend, Kokkos arch {{ KOKKOS_ARCH }}).
+    Run with --nv on a GPU node. Example inputs are in /opt/triton/input;
+    config files use paths relative to the working directory.
+    Example:
+      cp -r /opt/triton/input ./input   (or use the copy from the image)
+      apptainer run --nv triton.sif input/paraboloid/paraboloid.cfg

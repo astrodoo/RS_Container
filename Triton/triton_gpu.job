@@ -1,0 +1,26 @@
+#!/bin/bash
+#$ -N triton
+#$ -cwd
+#$ -j y
+#$ -pe smp 4
+#$ -l a100=true
+#$ -l ngpus=1
+# Adjust the GPU request to match the image's KOKKOS_ARCH, e.g.
+#   -l v100=true | -l a40=true | -l l40s=true | -l h100=true
+# Add a queue with -q if you use an investor queue (see `whichq`).
+
+SIF=$HOME/containers/triton-a100.sif
+CFG=${1:-input/paraboloid/paraboloid.cfg}
+
+# Run in a work directory so relative paths in the cfg resolve and output
+# is written to scratch rather than home.
+WORK=/nfsscratch/$USER/triton_run_$JOB_ID
+mkdir -p "$WORK" && cd "$WORK"
+cp -r "$SGE_O_WORKDIR"/input . 2>/dev/null || \
+  apptainer exec "$SIF" cp -r /opt/triton/input .
+
+# One MPI rank per GPU requested
+export TRITON_NP=1
+
+nvidia-smi -L
+apptainer run --nv "$SIF" "$CFG"

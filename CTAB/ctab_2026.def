@@ -1,0 +1,60 @@
+Bootstrap: docker
+From: mambaorg/micromamba:latest
+
+%labels
+    Author Doosoo Yoon
+    Description Image built for CTAB 2026 workshop (R, Trim Galore, Salmon, Cell Ranger)
+
+%files
+    # Copy the downloaded 10x Cell Ranger tarball from your host into /opt inside the container
+	/home/dooyoon/Containers/CTAB/cellranger-10.1.0.tar.gz /usr/src/cellranger-10.1.0.tar.gz
+
+%environment
+    export LC_ALL=C
+    # Activate the conda environment automatically
+    export PATH=/opt/conda/bin:$PATH
+    # Add Cell Ranger to PATH dynamically
+    #export PATH=$(find /opt -maxdepth 1 -type d -name "cellranger-*" | head -n 1):$PATH
+	export PATH=/usr/src/cellranger-10.1.0:$PATH
+
+%post
+    # 1. Install base utilities and system libraries for R packages / Cell Ranger
+    apt-get update && apt-get install -y \
+        tar \
+        gzip \
+        wget \
+        git \
+        libxml2-dev \
+        libcurl4-openssl-dev \
+        libssl-dev \
+        procps \
+        && rm -rf /var/lib/apt/lists/*
+
+    # 2. Install R, Trim Galore, and Salmon using micromamba/conda
+    # This automatically pulls fastqc and cutadapt for trim-galore
+    micromamba install -y -n base -c conda-forge -c bioconda \
+        r-base>=4.6 \
+        r-essentials \
+        trim-galore \
+        salmon \
+        fastqc \
+        cutadapt \
+        pigz
+
+    micromamba clean --all --yes
+
+    # 3. Extract and set up Cell Ranger
+    cd /usr/src
+    tar -xzvf cellranger-10.1.0.tar.gz
+    rm -f cellranger-10.1.0.tar.gz
+    chmod -R 755 /usr/src/cellranger-10.1.0
+
+%runscript
+    exec "$@"
+
+%help
+    This container provides:
+      - R (r-base)
+      - Trim Galore (with FastQC and Cutadapt)
+      - Salmon
+      - 10x Genomics Cell Ranger

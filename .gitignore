@@ -2,4 +2,6 @@
 **/*.sif
 **/*.sh
 **/*.log
+**/*.swp
 tmp/*
+CTAB/cellranger-*.tar.gz
